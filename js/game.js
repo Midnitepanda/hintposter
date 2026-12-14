@@ -1,5 +1,5 @@
 // Pure game logic. Runs only on the host's device; everyone else gets views.
-import { BUILTIN_PACKS } from "./words.js?v=4";
+import { BUILTIN_PACKS } from "./words.js?v=5";
 
 export const HINT_ROUNDS = 3;
 export const MIN_PLAYERS = 3;

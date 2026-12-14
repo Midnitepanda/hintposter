@@ -1,5 +1,5 @@
 // Networking (PeerJS, host-authoritative) and UI.
-import { Game, parseCustomWords, MAX_HINT_LEN, MAX_NAME_LEN, TWO_IMPOSTERS_MIN, MIN_PLAYERS } from "./game.js?v=4";
+import { Game, parseCustomWords, MAX_HINT_LEN, MAX_NAME_LEN, TWO_IMPOSTERS_MIN, MIN_PLAYERS } from "./game.js?v=5";
 
 const PREFIX = "hintposter-room-";
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -59,6 +59,12 @@ function newCode() {
   let c = "";
   for (let i = 0; i < 4; i++) c += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
   return c;
+}
+
+// Pulls a 4-letter code out of whatever got pasted or shared ("ZLGJ", "zlgj", "ZLGJ Join my room: ZLGJ").
+function cleanCode(raw) {
+  const all = [...String(raw || "").toUpperCase().matchAll(/(?:^|[^A-Z])([A-Z]{4})(?![A-Z])/g)];
+  return all.length ? all[all.length - 1][1] : "";
 }
 
 function nameOf(id) {
@@ -162,8 +168,8 @@ function broadcast() {
 
 // ---------- joining ----------
 function join(code, name) {
-  code = code.toUpperCase().replace(/[^A-Z]/g, "");
-  if (code.length !== 4) return toast("Room codes are 4 letters.");
+  code = cleanCode(code);
+  if (!code) return toast("Room codes are 4 letters.");
   store.set("last", { code, name });
   state.code = code;
   state.hosting = false;
@@ -293,7 +299,7 @@ function screenHtml() {
 
 function homeHtml() {
   const last = store.get("last", {});
-  const urlCode = new URLSearchParams(location.search).get("room") || "";
+  const urlCode = cleanCode(new URLSearchParams(location.search).get("room"));
   const name = store.get("name", "");
   return `
   <div class="home">
@@ -303,7 +309,7 @@ function homeHtml() {
       <input data-keep="name" id="name" maxlength="${MAX_NAME_LEN}" placeholder="Name" value="${esc(name)}" autocomplete="off"></label>
     <div class="card">
       <label class="field"><span>Room code</span>
-        <input data-keep="code" id="code" maxlength="4" placeholder="ABCD" class="code-input" value="${esc(urlCode || last.code || "")}" autocomplete="off" autocapitalize="characters"></label>
+        <input data-keep="code" id="code" maxlength="4" placeholder="ABCD" class="code-input" value="${esc(urlCode || cleanCode(last.code))}" autocomplete="off" autocapitalize="characters"></label>
       <button class="btn" data-act="join">Join room</button>
     </div>
     <div class="or">or</div>
@@ -557,7 +563,7 @@ $app.addEventListener("click", (ev) => {
     location.href = location.pathname;
   } else if (act === "share") {
     const link = el.dataset.link;
-    if (navigator.share) navigator.share({ title: "Hintposter", text: `Join my Hintposter room: ${state.code}`, url: link }).catch(() => {});
+    if (navigator.share) navigator.share({ url: link }).catch(() => {});
     else navigator.clipboard?.writeText(link).then(() => toast("Link copied!"), () => toast(link));
   } else if (act === "start") send({ t: "start" });
   else if (act === "role") {
