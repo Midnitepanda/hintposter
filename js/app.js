@@ -1,7 +1,13 @@
-// Networking (PeerJS, host-authoritative) and UI.
-import { Game, parseCustomWords, MAX_HINT_LEN, MAX_NAME_LEN, TWO_IMPOSTERS_MIN, MIN_PLAYERS } from "./game.js?v=5";
+// Networking (MQTT relay, host-authoritative) and UI.
+import { Game, parseCustomWords, MAX_HINT_LEN, MAX_NAME_LEN, TWO_IMPOSTERS_MIN, MIN_PLAYERS } from "./game.js?v=7";
 
-const PREFIX = "hintposter-room-";
+// Everyone talks through a public MQTT relay over a secure WebSocket. Unlike
+// direct phone-to-phone links, this works on any Wi-Fi or cell network.
+// The host's browser runs the game; guests only send actions and get views.
+const BROKER = "wss://broker.emqx.io:8084/mqtt";
+const NS = "hintposter/v1/";
+const PING_MS = 5000;
+const STALE_MS = 16000;
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const $app = document.getElementById("app");
 const $toast = document.getElementById("toast");
@@ -22,10 +28,17 @@ const store = {
   },
 };
 
-let myId = store.get("id", null);
+// One player id per browser tab (kept across reloads of that tab), so two tabs
+// on one device count as two different players.
+let myId = null;
+try {
+  myId = sessionStorage.getItem("hp-id");
+} catch {}
 if (!myId) {
   myId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  store.set("id", myId);
+  try {
+    sessionStorage.setItem("hp-id", myId);
+  } catch {}
 }
 
 const state = {
@@ -38,11 +51,10 @@ const state = {
   editing: null, // custom category being edited (host lobby)
 };
 
-let peer = null;
-let hostConn = null; // client: connection to the host
+let client = null; // MQTT connection
 let game = null; // host only
-const conns = new Map(); // host: playerId -> connection
-let retryTimer = null;
+const guests = new Map(); // host: playerId -> {cid, lastSeen}
+const connId = Math.random().toString(36).slice(2, 10); // this page load's connection id
 
 // ---------- helpers ----------
 const esc = (s) =>
@@ -94,60 +106,87 @@ function host(name) {
   const saved = store.get("settings", null);
   if (saved) game.updateSettings({ host: true }, saved);
   game.addPlayer(myId, name, { host: true });
-  openHostPeer();
+  startHost();
   setInterval(() => game.tick(), 300);
 }
 
-function openHostPeer(attempt = 0) {
-  const code = newCode();
-  peer = new Peer(PREFIX + code);
-  peer.on("open", () => {
-    state.code = code;
-    state.screen = "game";
-    history.replaceState(null, "", "?room=" + code);
-    keepAwake();
+const topic = (...parts) => NS + state.code + "/" + parts.join("/");
+const pub = (t, obj, opts = {}) => client?.connected && client.publish(t, obj == null ? "" : JSON.stringify(obj), { qos: 1, ...opts });
+function parse(buf) {
+  try {
+    const s = buf.toString();
+    return s ? JSON.parse(s) : null;
+  } catch {
+    return undefined;
+  }
+}
+
+function startHost() {
+  state.code = newCode();
+  client = mqtt.connect(BROKER, {
+    clientId: "hp_" + myId + "_" + connId,
+    keepalive: 20,
+    reconnectPeriod: 2000,
+    connectTimeout: 10000,
+    // If the host vanishes, the broker clears the room so guests see it's gone.
+    will: { topic: topic("room"), payload: "", retain: true, qos: 1 },
+  });
+  client.on("connect", () => {
+    client.subscribe(topic("host"), { qos: 1 });
+    pub(topic("room"), { host: myId, at: Date.now() }, { retain: true });
+    if (state.screen !== "game") {
+      state.screen = "game";
+      history.replaceState(null, "", "?room=" + state.code);
+      keepAwake();
+    }
     broadcast();
   });
-  peer.on("error", (e) => {
-    if (e.type === "unavailable-id" && attempt < 5) {
-      peer.destroy();
-      openHostPeer(attempt + 1);
-    } else if (e.type !== "peer-unavailable") {
-      toast("Connection problem: " + e.type);
-    }
+  client.on("message", (t, buf) => {
+    const m = parse(buf);
+    if (!m || typeof m !== "object" || !m.msg) return;
+    hostReceive(String(m.from || "").slice(0, 40), String(m.cid || ""), m.msg);
   });
-  peer.on("disconnected", () => setTimeout(() => !peer.destroyed && peer.reconnect(), 1000));
-  peer.on("connection", (conn) => {
-    let pid = null;
-    conn.on("data", (msg) => {
-      if (!msg || typeof msg !== "object") return;
-      if (msg.t === "join") {
-        const id = String(msg.id || "").slice(0, 40);
-        const res = game.addPlayer(id, msg.name);
-        if (res.error) {
-          conn.send({ t: "error", msg: res.error, fatal: true });
-          setTimeout(() => conn.close(), 500);
-          return;
-        }
-        pid = id;
-        const old = conns.get(pid);
-        if (old && old !== conn) old.close();
-        conns.set(pid, conn);
-        broadcast();
-        return;
-      }
-      if (!pid) return;
-      const res = game.action(pid, msg);
-      if (res?.error) conn.send({ t: "error", msg: res.error });
-    });
-    conn.on("close", () => {
-      if (pid && conns.get(pid) === conn) {
-        conns.delete(pid);
+  client.on("offline", () => toast("Reconnecting…"));
+  // Notice guests whose phones went quiet without saying goodbye.
+  setInterval(() => {
+    const now = Date.now();
+    for (const [pid, g] of guests)
+      if (now - g.lastSeen > STALE_MS) {
+        guests.delete(pid);
         game.setConnected(pid, false);
       }
-    });
-  });
+  }, 3000);
 }
+
+function hostReceive(pid, cid, msg) {
+  if (!pid || pid === myId) return;
+  const toGuest = (obj) => pub(topic("p", pid), obj);
+  const g = guests.get(pid);
+  if (msg.t === "bye") {
+    if (g && g.cid === cid) {
+      guests.delete(pid);
+      game.setConnected(pid, false);
+    }
+    return;
+  }
+  if (msg.t === "join" || (msg.t === "ping" && !(g && game.player(pid)?.connected))) {
+    const res = game.addPlayer(pid, msg.name);
+    if (res.error) return toGuest({ t: "error", msg: res.error, fatal: true });
+    guests.set(pid, { cid, lastSeen: Date.now() });
+    return broadcast();
+  }
+  if (!g) return;
+  g.cid = cid;
+  g.lastSeen = Date.now();
+  if (msg.t === "ping") return;
+  const res = game.action(pid, msg);
+  if (res?.error) toGuest({ t: "error", msg: res.error });
+}
+
+window.addEventListener("pagehide", () => {
+  if (state.hosting) pub(topic("room"), null, { retain: true });
+  else if (client) pub(topic("host"), { from: myId, cid: connId, msg: { t: "bye" } });
+});
 
 let broadcastQueued = false;
 function scheduleBroadcast() {
@@ -161,7 +200,7 @@ function scheduleBroadcast() {
 
 function broadcast() {
   if (!game) return;
-  for (const [pid, conn] of conns) if (conn.open) conn.send({ t: "view", view: game.view(pid), code: state.code });
+  for (const pid of guests.keys()) pub(topic("p", pid), { t: "view", view: game.view(pid) });
   receiveView(game.view(myId));
   if (game.phase === "lobby") store.set("settings", { ...game.settings, custom: undefined });
 }
@@ -175,70 +214,78 @@ function join(code, name) {
   state.hosting = false;
   state.screen = "connecting";
   render();
-  connectToHost(name, 0);
+  connectToHost(name);
 }
 
-function connectToHost(name, tries) {
-  clearTimeout(retryTimer);
-  const go = () => {
-    hostConn = peer.connect(PREFIX + state.code, { reliable: true });
-    hostConn.on("open", () => {
-      hostConn.send({ t: "join", id: myId, name });
+function connectToHost(name) {
+  let roomSeen = false;
+  let joinedOnce = false;
+  const sendHost = (msg) => pub(topic("host"), { from: myId, cid: connId, msg });
+  client = mqtt.connect(BROKER, {
+    clientId: "hp_" + myId + "_" + connId,
+    keepalive: 20,
+    reconnectPeriod: 2000,
+    connectTimeout: 10000,
+    will: { topic: topic("host"), payload: JSON.stringify({ from: myId, cid: connId, msg: { t: "bye" } }), qos: 1 },
+  });
+  let noRoomTimer = null;
+  client.on("connect", () => {
+    client.subscribe([topic("room"), topic("p", myId)], { qos: 1 }, () => {
+      sendHost({ t: "join", name });
+      clearTimeout(noRoomTimer);
+      // The room announces itself with a retained message. No answer means no room.
+      noRoomTimer = setTimeout(() => {
+        if (!roomSeen && !joinedOnce) lose(`Couldn't find room ${state.code}. Check the code, and make sure the host has the game open.`);
+      }, 6000);
     });
-    hostConn.on("data", (msg) => {
-      if (msg.t === "view") {
-        tries = 0;
-        state.screen = "game";
-        history.replaceState(null, "", "?room=" + state.code);
-        keepAwake();
-        receiveView(msg.view);
-      } else if (msg.t === "error") {
-        if (msg.fatal) {
-          state.screen = "lost";
-          state.lostMsg = msg.msg;
-          hostConn = null;
-          render();
-        } else toast(msg.msg);
-      }
-    });
-    hostConn.on("close", () => {
-      if (state.screen !== "game") return;
-      // Phones drop connections when they sleep, so quietly try to get back in.
-      state.screen = "connecting";
-      render();
-      retryTimer = setTimeout(() => connectToHost(name, tries + 1), 1500);
-    });
-  };
-  if (tries > 8) {
-    state.screen = "lost";
-    state.lostMsg = "Lost the connection to the host.";
-    return render();
-  }
-  if (peer && !peer.destroyed && peer.open) return go();
-  if (peer) peer.destroy();
-  peer = new Peer();
-  peer.on("open", go);
-  peer.on("error", (e) => {
-    if (e.type === "peer-unavailable") {
-      if (state.screen === "connecting" && tries > 0) {
-        retryTimer = setTimeout(() => connectToHost(name, tries + 1), 2000);
-      } else {
-        state.screen = "lost";
-        state.lostMsg = `No room called ${state.code}. Check the code with the host.`;
-        render();
-      }
-    } else {
-      retryTimer = setTimeout(() => connectToHost(name, tries + 1), 2000);
+  });
+  client.on("message", (t, buf) => {
+    const m = parse(buf);
+    if (t === topic("room")) {
+      if (m) roomSeen = true;
+      else if (m === null && joinedOnce) lose("The host closed the room.");
+      return;
+    }
+    if (!m) return;
+    if (m.t === "view") {
+      joinedOnce = true;
+      state.screen = "game";
+      history.replaceState(null, "", "?room=" + state.code);
+      keepAwake();
+      receiveView(m.view);
+    } else if (m.t === "error") {
+      if (m.fatal) lose(m.msg);
+      else toast(m.msg);
     }
   });
+  client.on("offline", () => {
+    if (state.screen === "game") toast("Reconnecting…");
+  });
+  // Let the host know we're still here, so dropped phones get noticed.
+  setInterval(() => client.connected && sendHost({ t: "ping", name }), PING_MS);
+  // If nothing comes back at all (very locked-down network), say so instead of spinning forever.
+  setTimeout(() => {
+    if (!joinedOnce && state.screen === "connecting")
+      lose("Couldn't reach the game server from this network. Try switching between Wi-Fi and cell data.");
+  }, 20000);
+  guestSend = sendHost;
+}
+
+let guestSend = null;
+function lose(msg) {
+  if (state.screen === "lost") return;
+  state.screen = "lost";
+  state.lostMsg = msg;
+  client?.end(true);
+  render();
 }
 
 function send(msg) {
   if (state.hosting) {
     const res = game.action(myId, msg);
     if (res?.error) toast(res.error);
-  } else if (hostConn?.open) {
-    hostConn.send(msg);
+  } else if (client?.connected && guestSend) {
+    guestSend(msg);
   } else toast("Reconnecting…");
 }
 

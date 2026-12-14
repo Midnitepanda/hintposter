@@ -17,7 +17,7 @@ The host can pick 1 or 2 imposters (2 needs 6+ players), points to win, time per
 
 ## How it works
 
-Plain HTML/CSS/JS, no build step, hosted on GitHub Pages. Phones connect to each other with WebRTC through [PeerJS](https://peerjs.com/)'s free public broker. The host's browser runs the game, so keep the host's tab open during a game.
+Plain HTML/CSS/JS, no build step, hosted on GitHub Pages. Phones talk through the free public MQTT relay at `broker.emqx.io` over a secure WebSocket (using the bundled [MQTT.js](https://github.com/mqttjs/MQTT.js)), so it works on any Wi-Fi or cell network. The host's browser runs the game, so keep the host's tab open during a game.
 
 - `js/game.js` holds the rules (runs on the host only)
 - `js/app.js` handles networking and screens
