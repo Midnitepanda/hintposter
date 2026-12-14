@@ -1,5 +1,5 @@
 // Networking (PeerJS, host-authoritative) and UI.
-import { Game, parseCustomWords, MAX_HINT_LEN, MAX_NAME_LEN, TWO_IMPOSTERS_MIN, MIN_PLAYERS } from "./game.js";
+import { Game, parseCustomWords, MAX_HINT_LEN, MAX_NAME_LEN, TWO_IMPOSTERS_MIN, MIN_PLAYERS } from "./game.js?v=4";
 
 const PREFIX = "hintposter-room-";
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ";

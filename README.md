@@ -22,3 +22,5 @@ Plain HTML/CSS/JS, no build step, hosted on GitHub Pages. Phones connect to each
 - `js/game.js` holds the rules (runs on the host only)
 - `js/app.js` handles networking and screens
 - `js/words.js` holds the built-in word packs
+
+When you change a file, bump the `?v=` number in `index.html`, `js/app.js` and `js/game.js` so phones load the new version instead of a cached one.
