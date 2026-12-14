@@ -1,5 +1,5 @@
 // Light/dark switcher: a circle of the new theme washes out from the button
-// while a big sun or moon sweeps across the sky.
+// and, going dark, stars twinkle in behind the page.
 const root = document.documentElement;
 const meta = document.querySelector('meta[name="theme-color"]');
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -27,34 +27,20 @@ btn.innerHTML = `
 document.body.appendChild(btn);
 apply(current());
 
-const SUN = `<svg viewBox="0 0 200 200">
-  <defs><radialGradient id="sg" cx="40%" cy="38%"><stop offset="0" stop-color="#fff7cc"/><stop offset=".55" stop-color="#fcd34d"/><stop offset="1" stop-color="#f59e0b"/></radialGradient></defs>
-  <g class="rays-big" stroke="#fbbf24" stroke-width="9" stroke-linecap="round">
-    ${Array.from({ length: 12 }, (_, i) => `<line x1="100" y1="6" x2="100" y2="30" transform="rotate(${i * 30} 100 100)"/>`).join("")}
-  </g>
-  <circle cx="100" cy="100" r="56" fill="url(#sg)"/></svg>`;
-const MOON = `<svg viewBox="0 0 200 200">
-  <defs><radialGradient id="mg" cx="35%" cy="35%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c7d2fe"/></radialGradient>
-  <mask id="mm"><rect width="200" height="200" fill="#fff"/><circle cx="135" cy="68" r="58" fill="#000"/></mask></defs>
-  <g mask="url(#mm)"><circle cx="100" cy="100" r="70" fill="url(#mg)"/>
-  <circle cx="72" cy="120" r="9" fill="#a5b4fc" opacity=".5"/><circle cx="95" cy="150" r="6" fill="#a5b4fc" opacity=".5"/><circle cx="58" cy="88" r="5" fill="#a5b4fc" opacity=".5"/></g></svg>`;
-
 function sky(theme) {
   const el = document.createElement("div");
-  el.className = "sky " + (theme === "dark" ? "moon" : "sun");
-  el.innerHTML = `<div class="body">${theme === "dark" ? MOON : SUN}</div>`;
+  el.className = "sky";
   if (theme === "dark")
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 30; i++) {
       const s = document.createElement("span");
       s.className = "star";
       s.style.left = Math.random() * 100 + "%";
-      s.style.top = Math.random() * 70 + "%";
+      s.style.top = Math.random() * 100 + "%";
       s.style.animationDelay = 0.15 + Math.random() * 0.5 + "s";
       el.appendChild(s);
     }
-  document.body.appendChild(el);
-  el.querySelector(".body").addEventListener("animationend", () => el.remove());
-  setTimeout(() => el.remove(), 2000);
+  document.body.prepend(el);
+  setTimeout(() => el.remove(), 1900);
 }
 
 btn.addEventListener("click", () => {

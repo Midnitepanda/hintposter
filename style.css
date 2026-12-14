@@ -146,23 +146,11 @@ main { padding-top: 64px; }
 [data-theme="dark"] .theme-toggle .bite { cx: 17px; cy: 7px; }
 [data-theme="dark"] .theme-toggle .rays { transform: rotate(-90deg) scale(.4); opacity: 0; }
 
-/* the big sun or moon that sweeps across the screen while the theme washes over */
-.sky { position: fixed; inset: 0; pointer-events: none; z-index: 100; overflow: hidden; view-transition-name: sky; }
-.sky .body { position: absolute; left: 50%; top: 50%; width: 44vmin; height: 44vmin; margin: -22vmin 0 0 -22vmin;
-  animation: arc 1.15s cubic-bezier(.45,.05,.3,1) forwards; }
-.sky .body svg { width: 100%; height: 100%; overflow: visible; }
-.sky.sun .rays-big { transform-origin: 50% 50%; animation: spin 2.4s linear infinite; }
-.sky.sun .body { filter: drop-shadow(0 0 40px rgb(251 191 36 / .8)); }
-.sky.moon .body { filter: drop-shadow(0 0 40px rgb(199 210 254 / .55)); }
+/* stars that twinkle behind the page while it washes into dark mode */
+main { position: relative; z-index: 1; }
+.sky { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
 .sky .star { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 8px #fff; opacity: 0;
   animation: twinkle 1.1s ease-in-out forwards; }
-@keyframes arc {
-  0%   { transform: translate(-55vw, 55vh) rotate(-40deg) scale(.5); opacity: 0; }
-  20%  { opacity: 1; }
-  55%  { transform: translate(0, -6vh) rotate(0deg) scale(1); opacity: 1; }
-  100% { transform: translate(55vw, 40vh) rotate(40deg) scale(.6); opacity: 0; }
-}
 @keyframes twinkle { 0%,100% { opacity: 0; transform: scale(.3); } 50% { opacity: 1; transform: scale(1.4); } }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-::view-transition-group(sky) { z-index: 100; }
 @media (prefers-reduced-motion: reduce) { .sky { display: none; } }
